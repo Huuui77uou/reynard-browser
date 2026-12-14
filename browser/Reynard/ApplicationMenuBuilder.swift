@@ -241,14 +241,14 @@ enum ApplicationMenuBuilder {
         
         let historyMenu = UIMenu(
             title: NSLocalizedString("History", comment: ""),
-            identifier: UIMenu.Identifier("com.minh-ton.Reynard.ApplicationMenu.History"),
+            identifier: UIMenu.Identifier("com.seekstars.muselauncher.ApplicationMenu.History"),
             children: commands.history
         )
         builder.insertSibling(historyMenu, beforeMenu: .window)
         
         let bookmarksMenu = UIMenu(
             title: NSLocalizedString("Bookmarks", comment: ""),
-            identifier: UIMenu.Identifier("com.minh-ton.Reynard.ApplicationMenu.Bookmarks"),
+            identifier: UIMenu.Identifier("com.seekstars.muselauncher.ApplicationMenu.Bookmarks"),
             children: commands.bookmarks
         )
         builder.insertSibling(bookmarksMenu, afterMenu: historyMenu.identifier)

@@ -158,7 +158,7 @@ final class MuseLauncherHomeViewController: UIViewController, UITableViewDataSou
             barButtonSystemItem: .add, target: self, action: #selector(addAccount))
         table.dataSource = self
         table.delegate = self
-        table.register(UITableViewCell.self, forCellReuseIdentifier: "account")
+        table.register(LauncherAccountCell.self, forCellReuseIdentifier: "account")
         table.frame = view.bounds
         table.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(table)
@@ -238,12 +238,10 @@ final class MuseLauncherHomeViewController: UIViewController, UITableViewDataSou
         let cell = tableView.dequeueReusableCell(withIdentifier: "account", for: indexPath)
         let a = accounts[indexPath.row]
         let isActive = a.id == MuseLauncherStore.activeAccountID
-        var content = cell.defaultContentConfiguration()
-        content.text = a.name
+        cell.textLabel?.text = a.name
         let proxyText = a.proxy.isEmpty ? "直连" : a.proxy
-        content.secondaryText = isActive ? "当前环境 · \(proxyText)" : proxyText
-        content.image = UIImage(systemName: isActive ? "person.crop.circle.fill" : "person.crop.circle")
-        cell.contentConfiguration = content
+        cell.detailTextLabel?.text = isActive ? "当前环境 · \(proxyText)" : proxyText
+        cell.imageView?.image = UIImage(systemName: isActive ? "person.crop.circle.fill" : "person.crop.circle")
         cell.accessoryType = .disclosureIndicator
         return cell
     }
@@ -283,4 +281,11 @@ final class MuseLauncherHomeViewController: UIViewController, UITableViewDataSou
         }
         return UISwipeActionsConfiguration(actions: [delete, edit])
     }
+}
+
+final class LauncherAccountCell: UITableViewCell {
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: .subtitle, reuseIdentifier: reuseIdentifier)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }

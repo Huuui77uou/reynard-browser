@@ -88,4 +88,24 @@ _ = NotificationCenter.default.addObserver(forName: Notification.Name("GeckoView
     ApplicationMenuBuilder.build(with: builder)
 }
 
-GeckoRuntime.main(argc: CommandLine.argc, argv: CommandLine.unsafeArgv)
+// Muse 登录器：按当前账号选独立 Gecko profile 目录启动（cookie/登录态按账号隔离）。
+// Gecko 运行时单 profile，切换账号靠重启进程后这里重新选目录。
+let launcherLoaded = MuseLauncherStore.load()
+let launcherCurrentID = launcherLoaded.currentID ?? launcherLoaded.accounts.first?.id
+var launcherArgv = CommandLine.unsafeArgv
+var launcherArgc = CommandLine.argc
+if let currentID = launcherCurrentID {
+    let profileDir = MuseLauncherStore.profileDir(for: currentID)
+    try? currentID.uuidString.write(to: MuseLauncherStore.activeMarkerURL, atomically: true, encoding: .utf8)
+    setenv("MOZ_APP_DATA", profileDir.path, 1)
+    setenv("MOZ_LOCAL_APP_DATA", profileDir.path, 1)
+    var args: [UnsafeMutablePointer<CChar>?] = [CommandLine.unsafeArgv[0], strdup("-profile"), strdup(profileDir.path)]
+    for i in 1..<Int(CommandLine.argc) { args.append(CommandLine.unsafeArgv[i]) }
+    args.append(nil)
+    let buffer = UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>.allocate(capacity: args.count)
+    buffer.initialize(from: args, count: args.count)
+    launcherArgv = buffer
+    launcherArgc = Int32(args.count - 1)
+}
+
+GeckoRuntime.main(argc: launcherArgc, argv: launcherArgv)

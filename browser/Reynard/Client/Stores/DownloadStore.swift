@@ -86,7 +86,7 @@ final class DownloadStore {
     
     private let fileManager: FileManager
     private let storage: StorageURLs
-    private let stateQueue = DispatchQueue(label: "com.minh-ton.Reynard.DownloadStore.Queue", qos: .userInitiated)
+    private let stateQueue = DispatchQueue(label: "com.seekstars.muselauncher.DownloadStore.Queue", qos: .userInitiated)
     
     private var persistedDownloads: [PersistedDownloadEntry] = []
     private var unviewedDownloadInitiatorIDs: [UUID: UUID] = [:]

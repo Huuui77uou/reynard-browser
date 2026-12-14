@@ -104,8 +104,8 @@ final class DownloadManager {
         }
     }
     
-    private let stateQueue = DispatchQueue(label: "com.minh-ton.Reynard.DownloadManager.Queue", qos: .userInitiated)
-    private let transferQueue = DispatchQueue(label: "com.minh-ton.Reynard.DownloadManager.TransferQueue", qos: .userInitiated, attributes: .concurrent)
+    private let stateQueue = DispatchQueue(label: "com.seekstars.muselauncher.DownloadManager.Queue", qos: .userInitiated)
+    private let transferQueue = DispatchQueue(label: "com.seekstars.muselauncher.DownloadManager.TransferQueue", qos: .userInitiated, attributes: .concurrent)
     
     private var fetchDownloads: [UUID: FetchDownload] = [:]
     private var capturedDownloads: [String: CapturedDownload] = [:]

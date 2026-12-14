@@ -14,6 +14,10 @@ on:
         default: macos-26
         type: string
 
+concurrency:
+  group: muse-app-only
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

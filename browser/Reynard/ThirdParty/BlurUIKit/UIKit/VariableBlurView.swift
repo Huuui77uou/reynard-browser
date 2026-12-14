@@ -611,7 +611,7 @@ extension VariableBlurView {
 extension VariableBlurView {
 
     /// An Objective-C representation of `GradientSizing`.
-    @available(swift, obsoleted: 1, message: "Use VariableBlurView.GradientSizing")
+    @available(swift, deprecated: 1, message: "Use VariableBlurView.GradientSizing")
     @objc(VariableBlurViewGradientSizing)
     public final class ObjCGradientSizing: NSObject {
         let sizing: GradientSizing
@@ -656,7 +656,7 @@ extension VariableBlurView {
     }
 
     /// An Objective-C representation of `DimmingAlpha`.
-    @available(swift, obsoleted: 1, message: "Use VariableBlurView.DimmingAlpha")
+    @available(swift, deprecated: 1, message: "Use VariableBlurView.DimmingAlpha")
     @objc(VariableBlurViewDimmingAlpha)
     public final class ObjCDimmingAlpha: NSObject {
         let dimmingAlpha: DimmingAlpha

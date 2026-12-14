@@ -79,8 +79,8 @@ final class TabManagementStore {
     
     private let fileManager: FileManager
     private let storage: StorageURLs
-    private let stateQueue = DispatchQueue(label: "com.minh-ton.Reynard.TabManagementStore.Queue", qos: .userInitiated)
-    private let thumbnailQueue = DispatchQueue(label: "com.minh-ton.Reynard.TabManagementStore.ThumbnailQueue")
+    private let stateQueue = DispatchQueue(label: "com.seekstars.muselauncher.TabManagementStore.Queue", qos: .userInitiated)
+    private let thumbnailQueue = DispatchQueue(label: "com.seekstars.muselauncher.TabManagementStore.ThumbnailQueue")
     private var database: OpaquePointer?
     private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     

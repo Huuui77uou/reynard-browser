@@ -33,8 +33,12 @@ rsync -pvtrlL --delete --exclude "XUL" --exclude "*.dylib" --exclude "Test*" --e
 
 # default theme missing error fix
 mkdir -p "${GECKOVIEW_FW_FRAMEWORKS}/default-theme"
-cp -RfL "${DEFAULT_THEME_SRC}/" "${GECKOVIEW_FW_FRAMEWORKS}/default-theme/"
-echo "resource default-theme file:default-theme/" >> "${GECKOVIEW_FW_FRAMEWORKS}/chrome.manifest"
+if [ -d "${DEFAULT_THEME_SRC}" ]; then
+	cp -RfL "${DEFAULT_THEME_SRC}/" "${GECKOVIEW_FW_FRAMEWORKS}/default-theme/"
+fi
+if ! grep -q "resource default-theme" "${GECKOVIEW_FW_FRAMEWORKS}/chrome.manifest"; then
+	echo "resource default-theme file:default-theme/" >> "${GECKOVIEW_FW_FRAMEWORKS}/chrome.manifest"
+fi
 
 # sign the GeckoView.framework
 codesign --force --sign "${SIGN_IDENTITY}" "${GECKOVIEW_FW}"

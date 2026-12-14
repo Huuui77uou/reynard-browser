@@ -13,7 +13,7 @@ final class NavigationHistoryStore {
     
     private let thumbnailJPEGQuality = 0.7
     private let keptEntriesPerSide = 5
-    private let encodingQueue = DispatchQueue(label: "com.minh-ton.Reynard.NavigationHistoryStore.EncodingQueue", qos: .utility)
+    private let encodingQueue = DispatchQueue(label: "com.seekstars.muselauncher.NavigationHistoryStore.EncodingQueue", qos: .utility)
     private var thumbnails: [UUID: [GeckoSessionHistoryIdentifier: Data]] = [:]
     
     // MARK: - Thumbnails

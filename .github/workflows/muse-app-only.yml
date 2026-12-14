@@ -3,6 +3,11 @@ name: Build Muse Launcher (Gecko, app-only)
 on:
   workflow_dispatch:
     inputs:
+      ref:
+        description: Branch to build
+        required: true
+        default: muse-launcher
+        type: string
       runner:
         description: Runner label
         required: true
@@ -23,6 +28,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - name: Show toolchain

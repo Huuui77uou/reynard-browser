@@ -34,7 +34,7 @@ final class TabThumbnailController {
     }
     
     static let thumbnailScale: CGFloat = 1 / 1.5
-    static let renderingQueue = DispatchQueue(label: "com.minh-ton.Reynard.TabThumbnailController.RenderingQueue", qos: .userInitiated)
+    static let renderingQueue = DispatchQueue(label: "com.seekstars.muselauncher.TabThumbnailController.RenderingQueue", qos: .userInitiated)
     
     private weak var delegate: TabThumbnailControllerDelegate?
     private unowned let tabManager: TabManager

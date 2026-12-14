@@ -31,6 +31,12 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
+      - name: Select Xcode 26
+        run: |
+          for app in /Applications/Xcode_26.3.app /Applications/Xcode_26.2.app /Applications/Xcode_26.1.1.app /Applications/Xcode_26.0.1.app; do
+            if [ -d "$app" ]; then echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"; echo "selected $app"; break; fi
+          done
+
       - name: Show toolchain
         run: |
           sw_vers
@@ -57,7 +63,9 @@ jobs:
         run: ./tools/development/build-deps.sh
 
       - name: Install ldid
-        run: brew install ldid
+        run: |
+          brew install ldid || true
+          which ldid && ldid 2>&1 | head -2 || true
 
       - name: Build app archive
         run: ./tools/release/build-app.sh --no-signing

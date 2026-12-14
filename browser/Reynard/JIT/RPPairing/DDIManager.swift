@@ -50,7 +50,7 @@ final class DDIManager: NSObject {
     }
     
     private let fileManager: FileManager
-    private let stateQueue = DispatchQueue(label: "com.minh-ton.Reynard.DDIManager.Queue", qos: .userInitiated)
+    private let stateQueue = DispatchQueue(label: "com.seekstars.muselauncher.DDIManager.Queue", qos: .userInitiated)
     private lazy var session: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData

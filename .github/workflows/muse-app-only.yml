@@ -59,7 +59,18 @@ jobs:
         with:
           targets: aarch64-apple-ios
 
+      - name: Restore cached dependencies
+        id: deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            browser/Reynard/ThirdParty/idevice/libidevice_ffi.a
+            browser/Reynard/ThirdParty/ZIPFoundation/libZIPFoundation.a
+            browser/Reynard/ThirdParty/ZIPFoundation/ZIPFoundation.swiftmodule
+          key: muse-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/development/build-deps.sh') }}
+
       - name: Compile third-party dependencies
+        if: ${{ steps.deps.outputs.cache-hit != 'true' }}
         run: ./tools/development/build-deps.sh
 
       - name: Install ldid

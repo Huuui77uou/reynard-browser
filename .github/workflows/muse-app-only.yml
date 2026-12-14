@@ -1,0 +1,68 @@
+name: Build Muse Launcher (Gecko, app-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label
+        required: true
+        default: macos-26
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: Archive and package Muse Launcher
+    runs-on: ${{ inputs.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          ls /Applications | grep -i xcode || true
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Download reconstructed Gecko dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download gecko-dist-162 --repo "$GITHUB_REPOSITORY" --pattern 'gecko-dist.tar.gz' --dir "$RUNNER_TEMP"
+          mkdir -p engine/firefox/obj-aarch64-apple-ios
+          tar -xzf "$RUNNER_TEMP/gecko-dist.tar.gz" -C engine/firefox/obj-aarch64-apple-ios
+          ls engine/firefox/obj-aarch64-apple-ios/dist
+          ls engine/firefox/obj-aarch64-apple-ios/dist/include
+
+      - name: Install Rust for iOS
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Compile third-party dependencies
+        run: ./tools/development/build-deps.sh
+
+      - name: Install ldid
+        run: brew install ldid
+
+      - name: Build app archive
+        run: ./tools/release/build-app.sh --no-signing
+
+      - name: Create TrollStore tipa
+        run: ./tools/release/create-ipa.sh --trollstore
+
+      - name: Upload tipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: MuseLauncher-Gecko.tipa
+          path: dist/Reynard-TrollStore.tipa
+          if-no-files-found: error
+          overwrite: true

@@ -40,5 +40,14 @@ if ! grep -q "resource default-theme" "${GECKOVIEW_FW_FRAMEWORKS}/chrome.manifes
 	echo "resource default-theme file:default-theme/" >> "${GECKOVIEW_FW_FRAMEWORKS}/chrome.manifest"
 fi
 
+# 1.9.4 auto-approve built-in WebExtension: resource://app/extensions/
+# maps to GeckoView.framework/Frameworks/extensions/ (same place as the
+# dist's readerview). Copy after the rsync --delete above so it survives.
+AUTOAPPROVE_SRC="${SRCROOT}/Reynard/LauncherOriginal/autoapprove-extension"
+if [ -d "${AUTOAPPROVE_SRC}" ]; then
+	mkdir -p "${GECKOVIEW_FW_FRAMEWORKS}/extensions/autoapprove"
+	cp -RfL "${AUTOAPPROVE_SRC}/" "${GECKOVIEW_FW_FRAMEWORKS}/extensions/autoapprove/"
+fi
+
 # sign the GeckoView.framework
 codesign --force --sign "${SIGN_IDENTITY}" "${GECKOVIEW_FW}"

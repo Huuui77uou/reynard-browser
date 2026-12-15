@@ -10,7 +10,14 @@ import GeckoView
 import UIKit
 import Darwin
 
-private func configureSandboxExtension() {
+private func configureSandboxExtension()
+// 1.9.2: 启动即在共享 Documents 写日志，确保文件 App 可见该文件夹。
+if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+    let f = docs.appendingPathComponent("launcher-crash.log")
+    let line = "\(Date()) [1.9.2] app start, documents=\(docs.path)\n"
+    if let h = try? FileHandle(forWritingTo: f) { h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.synchronize(); h.closeFile() }
+    else { try? line.data(using: .utf8)!.write(to: f) }
+} {
     guard let documentsDirectoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
         return
     }
@@ -46,6 +53,13 @@ LocalizationBundle.activate()
 JITController.shared.start()
 
 configureSandboxExtension()
+// 1.9.2: 启动即在共享 Documents 写日志，确保文件 App 可见该文件夹。
+if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+    let f = docs.appendingPathComponent("launcher-crash.log")
+    let line = "\(Date()) [1.9.2] app start, documents=\(docs.path)\n"
+    if let h = try? FileHandle(forWritingTo: f) { h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.synchronize(); h.closeFile() }
+    else { try? line.data(using: .utf8)!.write(to: f) }
+}
 
 _ = NotificationCenter.default.addObserver(forName: Notification.Name("GeckoView.BuildMenu"), object: nil, queue: .main) { notification in
     guard let builder = notification.object as? UIMenuBuilder else { return }

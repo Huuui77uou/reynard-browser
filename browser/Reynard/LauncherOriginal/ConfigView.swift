@@ -122,7 +122,7 @@ struct ConfigView: View {
             .navigationTitle(store.l.t("账号配置", "Account Config"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(content: {
-                ToolbarItem(placement: .navigationBarLeading) {
+                SwiftUI.ToolbarItem(placement: .navigationBarLeading) {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.left").foregroundColor(store.palette.textPrimary)
                     }

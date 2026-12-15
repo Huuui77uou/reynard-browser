@@ -1,0 +1,352 @@
+import SwiftUI
+import UIKit
+import GeckoView
+
+// Muse 登陆器原版 WebController 的 Gecko 内核版。
+// 对外接口与原版 WKWebView 版保持一致（isLoading/hasLoaded/loadFailed/
+// currentURL/pageTitle/isExternal/loadHome/retry/goBackToMuse/persistState/
+// refreshLoginState/destroyWebViewOnly/destroyData/applyTheme/
+// updateAutoApprove），原版 SwiftUI 界面代码原样保留、零改动。
+//
+// 内核来源：mozilla-firefox/firefox 仓库的 Gecko 引擎，版本 162
+// （tag FIREFOX_162_0_RELEASE），经 Reynard 的 iOS 补丁适配
+// iOS 16.2 + TrollStore。账号隔离用 Gecko container
+// （sessionContextId = 账号 UUID），cookie/localStorage 按账号隔离，
+// 与原版 iOS 17+ 的 WKWebsiteDataStore(forIdentifier:) 等价，
+// 且在 iOS 16.2 上即为真隔离（原版 16.2 只能快照恢复）。
+
+final class WebController: NSObject, ObservableObject {
+    let accountID: UUID
+    let appliedProxy: String
+    weak var store: AppStore?
+    private(set) var geckoView: GeckoView!
+    private var session: GeckoSession?
+    private var promptCoordinator: PromptCoordinator?
+    @Published var isLoading = true
+    @Published var hasLoaded = false
+    @Published var loadFailed = false
+    @Published var currentURL: URL? = nil
+    @Published var pageTitle: String = ""
+    @Published var isExternal = false
+    private var canGoBack = false
+    private var started = false
+
+    init(account: Account, store: AppStore) {
+        self.accountID = account.id
+        self.appliedProxy = account.proxy
+        self.store = store
+        super.init()
+        makeGeckoView(account: account)
+    }
+
+    private func makeGeckoView(account: Account) {
+        let settings = GeckoSessionSettings(
+            websiteMode: .mobile,
+            pageZoom: .default,
+            language: LanguageSetting(codes: [store?.l.isEN == true ? "en-US" : "zh-CN"])
+        )
+        let session = GeckoSession(
+            settings: settings,
+            isPrivateMode: false,
+            isAddonPopup: false,
+            contextId: account.id.uuidString
+        )
+        session.progressDelegate = self
+        session.navigationDelegate = self
+        session.contentDelegate = self
+        session.permissionDelegate = self
+        // 文件选择/弹窗/分享等走 Reynard 现成的 PromptPresenter，
+        // 与浏览器版同一套实现，保证上传附件可用。
+        let presenter = PromptPresenter(window: { [weak self] in
+            self?.geckoView?.window
+        })
+        let coordinator = PromptCoordinator(presenter: presenter)
+        promptCoordinator = coordinator
+        session.promptDelegate = coordinator
+
+        let gv = GeckoView(frame: .zero)
+        gv.backgroundColor = store?.dark == true
+            ? UIColor(red: 0.07, green: 0.075, blue: 0.08, alpha: 1) : .white
+        session.open()
+        gv.session = session
+        self.session = session
+        self.geckoView = gv
+        applyProxyPrefs()
+        loadHome()
+    }
+
+    // MARK: Proxy (Gecko prefs are profile-global; applied for current account)
+    func applyProxyPrefs() {
+        guard let p = ProxyParse.parse(appliedProxy) else {
+            GeckoRuntime.setDefaultPrefs(["network.proxy.type": 0])
+            return
+        }
+        if p.scheme == "socks5" {
+            GeckoRuntime.setDefaultPrefs([
+                "network.proxy.type": 1,
+                "network.proxy.socks": p.host,
+                "network.proxy.socks_port": p.port,
+                "network.proxy.socks_version": 5,
+                "network.proxy.socks_remote_dns": true,
+                "network.proxy.share_proxy_settings": true,
+            ])
+        } else {
+            GeckoRuntime.setDefaultPrefs([
+                "network.proxy.type": 1,
+                "network.proxy.http": p.host,
+                "network.proxy.http_port": p.port,
+                "network.proxy.ssl": p.host,
+                "network.proxy.ssl_port": p.port,
+                "network.proxy.share_proxy_settings": true,
+            ])
+        }
+        // 带账号密码的代理认证 Gecko prefs 无直接入口，暂不支持（见报告）。
+    }
+
+    func loadHome() {
+        loadFailed = false
+        session?.load("https://muse.ai")
+    }
+    func loadURL(_ url: URL) {
+        loadFailed = false
+        session?.load(url.absoluteString)
+    }
+    func retry() { loadFailed = false; session?.reload() }
+    func goBackToMuse() {
+        if canGoBack { session?.goBack() } else { loadHome() }
+    }
+
+    func setActive(_ active: Bool) {
+        guard let session, session.isOpen() else { return }
+        if active { applyProxyPrefs() }
+        session.setActive(active)
+        session.setFocused(active)
+    }
+
+    // MARK: State persistence
+    // Gecko container 自行持久化 cookie/localStorage，无需原版快照逻辑。
+    func persistState() {
+        session?.flushSessionState()
+    }
+
+    func refreshLoginState() {
+        // Gecko 无 cookie 读取 API，按当前 URL 推断登录态：
+        // 在 muse.ai 且不在登录页视为已登录。
+        guard let url = currentURL, url.host?.hasSuffix("muse.ai") == true else { return }
+        let logged = !url.path.lowercased().contains("login")
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.store?.loggedIn[self.accountID] = logged
+        }
+    }
+
+    func destroyWebViewOnly() {
+        persistState()
+        session?.close()
+        session = nil
+        geckoView?.session = nil
+        geckoView?.removeFromSuperview()
+    }
+
+    func destroyData() {
+        // GeckoStorageController 只能整 profile 清理，无按 container 清理 API；
+        // 关闭 session 后该 container 数据不再被使用，彻底清除需整 profile。
+        destroyWebViewOnly()
+    }
+
+    // MARK: Theme + auto-approve
+    func applyTheme(dark: Bool) {
+        geckoView?.overrideUserInterfaceStyle = dark ? .dark : .light
+        // 原版靠注入 JS 写 localStorage 主题；GeckoView 无 JS 注入 API，
+        // 页面 color-scheme 跟随系统 trait（overrideUserInterfaceStyle）。
+    }
+
+    func updateAutoApprove() {
+        // 原版靠注入 JS 轮询点击「允许」按钮；GeckoView 无 JS 注入 API，
+        // 自动批准暂无法保留，设置项保留但不生效（见报告）。
+    }
+
+    // MARK: Download (external response)
+    fileprivate func handleDownload(_ response: WebResponse) {
+        let name = Self.downloadFilename(response)
+        store?.downloadMessage = store?.l.t("正在下载：\(name)", "Downloading: \(name)")
+        let dir = AppStore.docsDir.appendingPathComponent("Muse", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var dest = dir.appendingPathComponent(name)
+        var n = 1
+        while FileManager.default.fileExists(atPath: dest.path) {
+            let base = dest.deletingPathExtension().lastPathComponent
+            dest = dir.appendingPathComponent("\(base)-\(n).\(dest.pathExtension)")
+            n += 1
+        }
+        guard let body = response.body else {
+            store?.downloadMessage = nil
+            store?.showToast(store?.l.t("下载失败，请检查网络或代理后重试",
+                                        "Download failed, check network or proxy") ?? "")
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var ok = false
+            if let out = OutputStream(url: dest, append: false) {
+                body.open(); out.open()
+                var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+                ok = true
+                while body.hasBytesAvailable {
+                    let read = body.read(&buffer, maxLength: buffer.count)
+                    if read < 0 { ok = false; break }
+                    if read == 0 { break }
+                    var written = 0
+                    while written < read {
+                        let w = out.write(Array(buffer[written..<read]), maxLength: read - written)
+                        if w <= 0 { ok = false; break }
+                        written += w
+                    }
+                    if !ok { break }
+                }
+                body.close(); out.close()
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.store?.downloadMessage = nil
+                if ok {
+                    self.store?.showToast(self.store?.l.t(
+                        "下载完成 · 文件/Muse/\(dest.lastPathComponent)",
+                        "Downloaded · Files/Muse/\(dest.lastPathComponent)") ?? "")
+                    if self.store?.sharedAutoArchive == true {
+                        SharedSpace.archive(dest)
+                        self.store?.showToast(self.store?.l.t(
+                            "已自动收录到共享区：\(dest.lastPathComponent)",
+                            "Archived to shared space: \(dest.lastPathComponent)") ?? "")
+                    }
+                } else {
+                    self.store?.showToast(self.store?.l.t(
+                        "下载失败，请检查网络或代理后重试",
+                        "Download failed, check network or proxy") ?? "")
+                }
+            }
+        }
+    }
+
+    private static func downloadFilename(_ response: WebResponse) -> String {
+        if let cd = response.header("Content-Disposition"),
+           let range = cd.range(of: "filename=") {
+            var name = String(cd[range.upperBound...])
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"; "))
+            if name.hasPrefix("UTF-8''") {
+                name = String(name.dropFirst(7)).removingPercentEncoding ?? name
+            }
+            if !name.isEmpty { return name }
+        }
+        let last = URL(string: response.uri)?.lastPathComponent ?? ""
+        return last.isEmpty ? "download" : last
+    }
+}
+
+extension WebController: ProgressDelegate, NavigationDelegate, ContentDelegate,
+                         PermissionEmbedderDelegate {
+    // Progress
+    func onPageStart(session: GeckoSession, url: String) {
+        isLoading = true
+    }
+    func onPageStop(session: GeckoSession, success: Bool) {
+        isLoading = false
+        if success {
+            hasLoaded = true
+            loadFailed = false
+        }
+        if let store {
+            applyTheme(dark: store.dark)
+            if let a = store.accounts.first(where: { $0.id == accountID }),
+               let u = currentURL {
+                store.recordHistory(account: a, title: pageTitle, url: u.absoluteString)
+            }
+        }
+        refreshLoginState()
+        persistState()
+    }
+
+    // Navigation
+    func onLocationChange(session: GeckoSession, url: String?,
+                          permissions: [ContentPermission]) {
+        guard let url, let u = URL(string: url) else { return }
+        currentURL = u
+        isExternal = !(u.host?.hasSuffix("muse.ai") ?? true)
+        refreshLoginState()
+    }
+    func onCanGoBack(session: GeckoSession, canGoBack: Bool) {
+        self.canGoBack = canGoBack
+    }
+    func onLoadRequest(session: GeckoSession, request: LoadRequest) async -> AllowOrDeny {
+        if let url = URL(string: request.uri),
+           !["http", "https", "about", "blob", "data", "file"].contains(url.scheme ?? "") {
+            await MainActor.run { UIApplication.shared.open(url) }
+            return .deny
+        }
+        return .allow
+    }
+    func onNewSession(session: GeckoSession, uri: String, windowId: String,
+                      target: LoadRequestTarget) async -> GeckoSession? {
+        // target=_blank 在当前账号 session 内打开，与原版 createWebView 行为一致。
+        await MainActor.run { [weak self] in self?.session?.load(uri) }
+        return nil
+    }
+    func onLoadError(session: GeckoSession, error: WebRequestError) -> String? {
+        DispatchQueue.main.async { [weak self] in
+            self?.isLoading = false
+            self?.loadFailed = true
+        }
+        return nil
+    }
+
+    // Content
+    func onTitleChange(session: GeckoSession, title: String) {
+        pageTitle = title
+    }
+    func onExternalResponse(session: GeckoSession, response: WebResponse) {
+        handleDownload(response)
+    }
+    func onCrash(session: GeckoSession) {
+        isLoading = false
+        loadFailed = true
+    }
+
+    // Permission: 与原版 WKUIDelegate 媒体权限 grant 一致
+    func permissionDelegate(decideContentPermission permission: ContentPermission,
+                            session: GeckoSession) async -> ContentPermission.Value {
+        .allow
+    }
+    func permissionDelegate(decideMediaPermission request: MediaPermissionRequest,
+                            session: GeckoSession) async -> Bool {
+        true
+    }
+}
+
+struct WebViewHost: UIViewRepresentable {
+    let controller: WebController
+    func makeCoordinator() -> WebController { controller }
+    func makeUIView(context: Context) -> GeckoView {
+        controller.setActive(true)
+        return controller.geckoView
+    }
+    func updateUIView(_ uiView: GeckoView, context: Context) { }
+    static func dismantleUIView(_ uiView: GeckoView, coordinator: WebController) {
+        // 账号切换时停活旧 session，避免多账号同时活跃抢代理/资源。
+        coordinator.setActive(false)
+    }
+}
+
+enum SharedSpace {
+    static var dir: URL {
+        let d = AppStore.docsDir.appendingPathComponent("SharedSpace", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+    static func archive(_ file: URL) {
+        let dest = dir.appendingPathComponent(file.lastPathComponent)
+        try? FileManager.default.copyItem(at: file, to: dest)
+    }
+    static func files() -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]))?
+            .sorted { $0.lastPathComponent < $1.lastPathComponent } ?? []
+    }
+}

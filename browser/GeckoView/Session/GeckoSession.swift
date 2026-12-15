@@ -41,6 +41,9 @@ public class GeckoSession {
     
     public let isAddonPopup: Bool
     public let isPrivateMode: Bool
+    /// Gecko container id (sessionContextId). Muse 登陆器按账号隔离用：
+    /// 每账号一个 container，cookie/localStorage 互不相通。
+    public let contextId: String?
     public private(set) var settings: GeckoSessionSettings
     
     let dispatcher: GeckoEventDispatcherWrapper = GeckoEventDispatcherWrapper()
@@ -176,11 +179,13 @@ public class GeckoSession {
     public init(
         settings: GeckoSessionSettings = .default,
         isPrivateMode: Bool = false,
-        isAddonPopup: Bool = false
+        isAddonPopup: Bool = false,
+        contextId: String? = nil
     ) {
         self.settings = settings
         self.isPrivateMode = isPrivateMode
         self.isAddonPopup = isAddonPopup
+        self.contextId = contextId
         
         for sessionHandler in sessionHandlers {
             for type in sessionHandler.events {
@@ -218,7 +223,7 @@ public class GeckoSession {
             "allowJavascript": true,
             "fullAccessibilityTree": false,
             "isExtensionPopup": isAddonPopup,
-            "sessionContextId": nil,
+            "sessionContextId": contextId,
             "unsafeSessionContextId": nil,
         ]
         

@@ -129,7 +129,7 @@ struct SettingsView: View {
             .navigationTitle(store.l.t("全局设置", "Global Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(content: {
-                ToolbarItem(placement: .navigationBarTrailing) {
+                SwiftUI.ToolbarItem(placement: .navigationBarTrailing) {
                     Button(store.l.t("完成", "Done")) { dismiss() }
                 }
             })
@@ -356,7 +356,7 @@ struct MergeGroupView: View {
             .navigationTitle(store.l.t("合并多个账号为统一对话窗", "Merge accounts"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(content: {
-                ToolbarItem(placement: .navigationBarLeading) {
+                SwiftUI.ToolbarItem(placement: .navigationBarLeading) {
                     Button(store.l.t("取消", "Cancel")) { dismiss() }
                 }
             })

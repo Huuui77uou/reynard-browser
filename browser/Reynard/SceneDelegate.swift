@@ -30,10 +30,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private func presentLauncherHomeIfNeeded() {
         guard !launcherPresented, let window else { return }
         launcherPresented = true
-        if let active = MuseLauncherStore.load().accounts.first(where: { $0.id == MuseLauncherStore.activeAccountID }) {
-            MuseLauncherStore.applyProxy(for: active)
-        }
-        installAccountButton(in: window)
+        // 1.8.1：不在 scene 连接时 applyProxy/installAccountButton，
+        // 等用户选账号进网页、浏览器界面就绪后再做，避免启动时序冲突。
         DispatchQueue.main.async { [weak self] in
             self?.presentLauncherHome()
         }
@@ -43,8 +41,15 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let root = window?.rootViewController else { return }
         let home = MuseLauncherHomeViewController()
         home.onOpenMuse = { [weak self] in
-            if let url = URL(string: "https://muse.ai") {
-                self?.browserWindow?.openExternalURL(url)
+            guard let self else { return }
+            if let window = self.window, self.accountButton == nil {
+                self.installAccountButton(in: window)
+            }
+            // 等 modal dismiss + 浏览器 viewDidLoad/初始 tab 就绪再导航
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                if let url = URL(string: "https://muse.ai") {
+                    self?.browserWindow?.openExternalURL(url)
+                }
             }
         }
         let nav = UINavigationController(rootViewController: home)

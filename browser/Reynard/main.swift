@@ -88,7 +88,5 @@ _ = NotificationCenter.default.addObserver(forName: Notification.Name("GeckoView
     ApplicationMenuBuilder.build(with: builder)
 }
 
-// 1.8.2 二分版：启动与 1.7.0 纯浏览器版完全一致（无 -profile、无信号处理），
-// 只写一步启动日志。账号壳在 SceneDelegate 里以 modal 叠加。
-MuseLauncherStore.logStep("main: GeckoRuntime.main (default profile)")
+// 1.9.0：原版登陆器界面/功能不变，只换 Gecko 内核（见 README-1.9.0.md）。
 GeckoRuntime.main(argc: CommandLine.argc, argv: CommandLine.unsafeArgv)

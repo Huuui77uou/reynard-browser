@@ -21,13 +21,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         
         handleIncomingURLContexts(connectionOptions.urlContexts)
         presentLauncherHomeIfNeeded()
+        MuseLauncherStore.logStep("scene: connected")
     }
 
     private var launcherPresented = false
-    private var accountButton: UIButton?
 
     /// 打开先是 Muse 登录器账号列表，选账号后进入 Gecko 浏览 muse.ai。
-    private func presentLauncherHomeIfNeeded() {
+    private func presentLauncherHomeIfNeeded()
+        MuseLauncherStore.logStep("scene: connected") {
         guard !launcherPresented, let window else { return }
         launcherPresented = true
         // 1.8.1：不在 scene 连接时 applyProxy/installAccountButton，
@@ -42,10 +43,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let home = MuseLauncherHomeViewController()
         home.onOpenMuse = { [weak self] in
             guard let self else { return }
-            if let window = self.window, self.accountButton == nil {
-                self.installAccountButton(in: window)
-            }
-            // 等 modal dismiss + 浏览器 viewDidLoad/初始 tab 就绪再导航
+            MuseLauncherStore.logStep("scene: account selected, navigating")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                 if let url = URL(string: "https://muse.ai") {
                     self?.browserWindow?.openExternalURL(url)
@@ -59,31 +57,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         presenter.present(nav, animated: false)
     }
 
-    /// 浏览中左下角「账号」按钮，随时回账号列表切换。
-    private func installAccountButton(in window: UIWindow) {
-        let button = UIButton(type: .system)
-        button.setTitle("账号", for: .normal)
-        button.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
-        button.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.85)
-        button.layer.cornerRadius = 16
-        button.layer.borderWidth = 0.5
-        button.layer.borderColor = UIColor.separator.cgColor
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.addTarget(self, action: #selector(accountButtonTapped), for: .touchUpInside)
-        window.addSubview(button)
-        NSLayoutConstraint.activate([
-            button.leadingAnchor.constraint(equalTo: window.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-            button.bottomAnchor.constraint(equalTo: window.safeAreaLayoutGuide.bottomAnchor, constant: -72),
-            button.widthAnchor.constraint(equalToConstant: 56),
-            button.heightAnchor.constraint(equalToConstant: 32),
-        ])
-        accountButton = button
-    }
-
-    @objc private func accountButtonTapped() {
-        presentLauncherHome()
-    }
-    
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         handleIncomingURLContexts(URLContexts)
     }

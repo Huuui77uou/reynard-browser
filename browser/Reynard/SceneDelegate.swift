@@ -27,8 +27,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var launcherPresented = false
 
     /// 打开先是 Muse 登录器账号列表，选账号后进入 Gecko 浏览 muse.ai。
-    private func presentLauncherHomeIfNeeded()
-        MuseLauncherStore.logStep("scene: connected") {
+    private func presentLauncherHomeIfNeeded() {
+        MuseLauncherStore.logStep("scene: connected")
         guard !launcherPresented, let window else { return }
         launcherPresented = true
         // 1.8.1：不在 scene 连接时 applyProxy/installAccountButton，

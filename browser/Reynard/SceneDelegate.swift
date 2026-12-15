@@ -20,41 +20,38 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.browserWindow = browserWindow
         
         handleIncomingURLContexts(connectionOptions.urlContexts)
-        presentLauncherHomeIfNeeded()
+        openLauncherPageIfNeeded()
         MuseLauncherStore.logStep("scene: connected")
     }
 
-    private var launcherPresented = false
+    private var launcherOpened = false
 
-    /// 打开先是 Muse 登录器账号列表，选账号后进入 Gecko 浏览 muse.ai。
-    private func presentLauncherHomeIfNeeded() {
-        MuseLauncherStore.logStep("scene: connected")
-        guard !launcherPresented, let window else { return }
-        launcherPresented = true
-        // 1.8.1：不在 scene 连接时 applyProxy/installAccountButton，
-        // 等用户选账号进网页、浏览器界面就绪后再做，避免启动时序冲突。
-        DispatchQueue.main.async { [weak self] in
-            self?.presentLauncherHome()
-        }
-    }
-
-    private func presentLauncherHome() {
-        guard let root = window?.rootViewController else { return }
-        let home = MuseLauncherHomeViewController()
-        home.onOpenMuse = { [weak self] in
-            guard let self else { return }
-            MuseLauncherStore.logStep("scene: account selected, navigating")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-                if let url = URL(string: "https://muse.ai") {
-                    self?.browserWindow?.openExternalURL(url)
+    /// 1.8.3：账号列表做成 Gecko 内部页面（Documents/launcher.html），
+    /// 不再弹原生 modal。1.8.2 已排除 -profile/applyProxy/按钮注入/信号处理，
+    /// 仍进网页闪退，嫌疑在原生 modal 盖 Gecko scene + dismiss 后导航时序；
+    /// 这版全程在 Gecko 内导航：启动打开本地账号页，点账号同页跳 muse.ai。
+    private func openLauncherPageIfNeeded() {
+        guard !launcherOpened else { return }
+        launcherOpened = true
+        // 等 Gecko session 就绪再导航；若 session 未 open 导航会被丢弃，
+        // 3s/6s 时检查当前 tab 仍是空白页才重试，避免打断用户已点的页面。
+        for delay in [1.2, 3.0, 6.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, let browserWindow = self.browserWindow else { return }
+                let current = (browserWindow.browser.tabManager.selectedTab?.url ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard current.isEmpty || current.hasPrefix("about:") else {
+                    MuseLauncherStore.logStep("scene: launcher skip, tab=\(current)")
+                    return
+                }
+                if let url = MuseLauncherStore.launcherPageURL() {
+                    MuseLauncherStore.logStep("scene: open launcher page delay=\(delay)")
+                    browserWindow.openExternalURL(url)
+                } else {
+                    MuseLauncherStore.logStep("scene: launcher page generate failed")
                 }
             }
         }
-        let nav = UINavigationController(rootViewController: home)
-        nav.modalPresentationStyle = .fullScreen
-        var presenter = root
-        while let presented = presenter.presentedViewController { presenter = presented }
-        presenter.present(nav, animated: false)
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

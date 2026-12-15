@@ -121,13 +121,13 @@ struct ConfigView: View {
             .background(store.palette.bg.ignoresSafeArea())
             .navigationTitle(store.l.t("账号配置", "Account Config"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+            .toolbar(content: {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.left").foregroundColor(store.palette.textPrimary)
                     }
                 }
-            }
+            })
         }
         .navigationViewStyle(.stack)
         .onAppear { tagsText = account.tags.joined(separator: ", ") }

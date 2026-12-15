@@ -43,14 +43,16 @@ final class WebController: NSObject, ObservableObject {
     private var loadAttempts = 0
     private var watchdog: DispatchWorkItem?
 
+    private static let logQueue = DispatchQueue(label: "launcher.log", qos: .utility)
     static func log(_ msg: String) {
-        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let file = dir.appendingPathComponent("launcher-crash.log")
-        let line = "\(Date()) [1.9.2] \(msg)\n"
-        if let h = try? FileHandle(forWritingTo: file) {
-            h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.synchronize(); h.closeFile()
-        } else {
-            try? line.data(using: .utf8)!.write(to: file)
+        // 1.9.3: async log, no fsync on main thread during load.
+        let line = "\(Date()) [1.9.3] \(msg)\n"
+        logQueue.async {
+            let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            let file = dir.appendingPathComponent("launcher-crash.log")
+            if let h = try? FileHandle(forWritingTo: file) {
+                h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); h.closeFile()
+            } else { try? line.data(using: .utf8)!.write(to: file) }
         }
     }
 
@@ -91,11 +93,14 @@ final class WebController: NSObject, ObservableObject {
         let gv = geckoView ?? GeckoView(frame: .zero)
         gv.backgroundColor = store?.dark == true
             ? UIColor(red: 0.07, green: 0.075, blue: 0.08, alpha: 1) : .white
+        // 1.9.3: write proxy prefs BEFORE open so first load uses them directly.
+        if useProxy { applyProxyPrefs() } else { GeckoRuntime.setDefaultPrefs(["network.proxy.type": 0]) }
         session.open()
+        session.setActive(true)
+        session.setFocused(true)
         gv.session = session
         self.session = session
         self.geckoView = gv
-        if useProxy { applyProxyPrefs() } else { GeckoRuntime.setDefaultPrefs(["network.proxy.type": 0]) }
         Self.log("session open, container=\(useContainer) proxy=\(useProxy) contextId=\(useContainer ? account.id.uuidString : "nil(default, aligned with official browser)")")
     }
 
@@ -145,19 +150,17 @@ final class WebController: NSObject, ObservableObject {
     func startInitialLoadIfNeeded() {
         guard initialLoadPending else { return }
         initialLoadPending = false
-        Self.log("view in window, starting initial load")
-        // 给 Gecko JS 模块留就绪时间，1.8.3 实测 1.2s 可靠。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self, !self.pageStarted, !self.hasLoaded else { return }
-            self.loadHome()
-        }
+        Self.log("view in window, starting initial load immediately (1.9.3: no fixed 1.2s delay)")
+        // 1.9.3: view already in window; send load now. Watchdog resends
+        // only if Gecko drops it (no PageStart), instead of always waiting.
+        loadHome()
     }
 
     private func scheduleWatchdog() {
         watchdog?.cancel()
-        // 2/5/10s 无 PageStart 重发 load；25s 仍无进展出重试按钮，
+        // 1.9.3: 4/10s 无 PageStart 才重发（过早重发会重启正在进行的导航）；25s 出重试，
         // 不再无限停在「正在加载独立环境」遮罩。
-        for delay in [2.0, 5.0, 10.0] {
+        for delay in [4.0, 10.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, !self.pageStarted, !self.hasLoaded, !self.loadFailed else { return }
                 Self.log("watchdog \(delay)s: no PageStart, resending load")
@@ -193,7 +196,7 @@ final class WebController: NSObject, ObservableObject {
             pageStarted = false; hasLoaded = false; loadFailed = false; isLoading = true
             makeGeckoView(account: account, useContainer: false, useProxy: false)
             session?.setActive(true); session?.setFocused(true)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.loadHome() }
+            loadHome() // 1.9.3: view already in window, no fixed delay
         } else {
             isLoading = false
             loadFailed = true
@@ -343,6 +346,9 @@ extension WebController: ProgressDelegate, NavigationDelegate, ContentDelegate,
     func onPageStart(session: GeckoSession, url: String) {
         pageStarted = true
         isLoading = true
+        // 1.9.3: reveal page at PageStart instead of waiting for PageStop
+        // (heavy SPA PageStop is late; mask made it feel much slower).
+        hasLoaded = true
         WebController.log("PageStart: \(url)")
     }
     func onPageStop(session: GeckoSession, success: Bool) {

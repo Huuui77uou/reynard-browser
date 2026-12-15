@@ -40,23 +40,6 @@ struct LauncherAccount: Codable, Equatable {
     }
 }
 
-private var launcherCrashLogPath: UnsafeMutablePointer<CChar>?
-
-private func launcherSignalHandler(_ s: Int32) {
-    if let path = launcherCrashLogPath {
-        let fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
-        if fd >= 0 {
-            var buf = "[signal] "
-            buf += String(s)
-            buf += "\n"
-            _ = buf.withCString { write(fd, $0, strlen($0)) }
-            close(fd)
-        }
-    }
-    signal(s, SIG_DFL)
-    raise(s)
-}
-
 enum MuseLauncherStore {
     static var supportDir: URL {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -93,18 +76,16 @@ enum MuseLauncherStore {
         return d
     }
 
-    static func installCrashLog() {
+    /// 1.8.2：只写步骤日志，不装信号/异常处理（Gecko/JIT 自己用 SIGSEGV/SIGBUS，
+    /// 覆盖处理函数会破坏 wasm/JIT guard page，是闪退嫌疑之一）。
+    static func logStep(_ msg: String) {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let logURL = docs.appendingPathComponent("launcher-crash.log")
-        launcherCrashLogPath = strdup(logURL.path)
-        NSSetUncaughtExceptionHandler { ex in
-            let text = "[exception] \(ex.name.rawValue) \(ex.reason ?? "")\n\(ex.callStackSymbols.joined(separator: "\n"))\n"
-            if let path = launcherCrashLogPath {
-                try? text.write(toFile: String(cString: path), atomically: true, encoding: .utf8)
-            }
-        }
-        for sig in [SIGSEGV, SIGABRT, SIGBUS, SIGILL] {
-            signal(sig, launcherSignalHandler)
+        let url = docs.appendingPathComponent("launcher-crash.log")
+        let line = "[\(Date())] \(msg)\n"
+        if let h = try? FileHandle(forWritingTo: url) {
+            h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.synchronize(); try? h.close()
+        } else {
+            try? Data(line.utf8).write(to: url)
         }
     }
 
@@ -245,32 +226,16 @@ final class MuseLauncherHomeViewController: UIViewController, UITableViewDataSou
             a.proxy = alert.textFields?[1].text ?? ""
             if let i = self.accounts.firstIndex(where: { $0.id == a.id }) { self.accounts[i] = a }
             MuseLauncherStore.save(accounts: self.accounts, currentID: self.currentID)
-            if a.id == MuseLauncherStore.activeAccountID {
-                MuseLauncherStore.applyProxy(for: a)
-            }
             self.reload()
         })
         present(alert, animated: true)
     }
 
     private func select(_ account: LauncherAccount) {
-        if account.id == MuseLauncherStore.activeAccountID {
-            MuseLauncherStore.save(accounts: accounts, currentID: account.id)
-            MuseLauncherStore.applyProxy(for: account)
-            dismiss(animated: true) { [weak self] in self?.onOpenMuse?() }
-            return
-        }
-        let alert = UIAlertController(
-            title: "切换到 \(account.name)",
-            message: "每个账号是独立的 Gecko 环境（cookie/登录态隔离）。Gecko 引擎一次只能开一个环境，切换需要重启应用，重启后直接进这个账号。",
-            preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "切换并重启", style: .default) { [weak self] _ in
-            guard let self else { return }
-            MuseLauncherStore.save(accounts: self.accounts, currentID: account.id)
-            MuseLauncherStore.restartApp()
-        })
-        present(alert, animated: true)
+        // 1.8.2 二分版：不 applyProxy、不重启、不切 profile，先验证进网页不闪退。
+        MuseLauncherStore.save(accounts: accounts, currentID: account.id)
+        MuseLauncherStore.logStep("home: select \(account.name)")
+        dismiss(animated: true) { [weak self] in self?.onOpenMuse?() }
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -282,7 +247,7 @@ final class MuseLauncherHomeViewController: UIViewController, UITableViewDataSou
     }
 
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        "底层 Gecko 内核，每个账号独立 profile 隔离登录态；切换账号会重启应用。代理按账号走 Gecko 设置。"
+        "1.8.2 二分排查版：先验证进网页不闪退，账号隔离/代理暂时关闭，确认后再逐项加回。"
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {

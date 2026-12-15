@@ -56,6 +56,14 @@ final class WebController: NSObject, ObservableObject {
         }
     }
 
+    // 1.9.3 isolation fix: Gecko requires sessionContextId matching
+    // /^gvctx(-)?([a-f0-9]+)$/ (GeckoViewNavigation.sys.mjs); raw UUID
+    // throws "illegal format", navigation init fails, and 1.9.2 silently
+    // degraded to the shared default session -> all accounts one login.
+    static func safeContextId(_ id: UUID) -> String {
+        "gvctx" + id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    }
+
     init(account: Account, store: AppStore) {
         self.accountID = account.id
         self.appliedProxy = account.proxy
@@ -75,7 +83,7 @@ final class WebController: NSObject, ObservableObject {
             settings: settings,
             isPrivateMode: false,
             isAddonPopup: false,
-            contextId: useContainer ? account.id.uuidString : nil
+            contextId: useContainer ? Self.safeContextId(account.id) : nil
         )
         session.progressDelegate = self
         session.navigationDelegate = self
@@ -101,7 +109,7 @@ final class WebController: NSObject, ObservableObject {
         gv.session = session
         self.session = session
         self.geckoView = gv
-        Self.log("session open, container=\(useContainer) proxy=\(useProxy) contextId=\(useContainer ? account.id.uuidString : "nil(default, aligned with official browser)")")
+        Self.log("session open, container=\(useContainer) proxy=\(useProxy) contextId=\(useContainer ? Self.safeContextId(account.id) : "nil")")
     }
 
     // MARK: Proxy (Gecko prefs are profile-global; applied for current account)
@@ -186,21 +194,13 @@ final class WebController: NSObject, ObservableObject {
     // （无 contextId，与官方 Reynard 浏览器一致）+ 无 proxy 重试一次，
     // 以区分 container/proxy 问题还是 session 本身问题。
     func handleLoadFailure(detail: String) {
-        Self.log("load failure: \(detail) degraded=\(degraded)")
+        // 1.9.3: NO auto-degrade to shared default session (that broke
+        // isolation silently). Stay in this account's container; user
+        // retries from failure screen.
+        Self.log("load failure (staying isolated, no degrade): \(detail)")
         loadErrorDetail = detail
-        if !degraded, let account = accountRef {
-            degraded = true
-            degradedNotice = "独立环境/代理加载失败，已自动降级为默认环境直连重试（隔离与代理临时关闭）"
-            Self.log("degrading to default session without container/proxy and retrying")
-            session?.close()
-            pageStarted = false; hasLoaded = false; loadFailed = false; isLoading = true
-            makeGeckoView(account: account, useContainer: false, useProxy: false)
-            session?.setActive(true); session?.setFocused(true)
-            loadHome() // 1.9.3: view already in window, no fixed delay
-        } else {
-            isLoading = false
-            loadFailed = true
-        }
+        isLoading = false
+        loadFailed = true
     }
     func loadURL(_ url: URL) {
         loadFailed = false

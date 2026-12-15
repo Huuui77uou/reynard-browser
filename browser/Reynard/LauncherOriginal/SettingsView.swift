@@ -128,11 +128,11 @@ struct SettingsView: View {
             .background(store.palette.bg.ignoresSafeArea())
             .navigationTitle(store.l.t("全局设置", "Global Settings"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+            .toolbar(content: {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button(store.l.t("完成", "Done")) { dismiss() }
                 }
-            }
+            })
         }
         .navigationViewStyle(.stack)
         .alert(store.l.t("导出账号备份？", "Export backup?"), isPresented: $showExportWarn) {
@@ -355,11 +355,11 @@ struct MergeGroupView: View {
             .background(store.palette.bg.ignoresSafeArea())
             .navigationTitle(store.l.t("合并多个账号为统一对话窗", "Merge accounts"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+            .toolbar(content: {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button(store.l.t("取消", "Cancel")) { dismiss() }
                 }
-            }
+            })
         }
         .navigationViewStyle(.stack)
         .onAppear {

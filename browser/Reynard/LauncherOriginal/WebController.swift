@@ -42,11 +42,32 @@ final class WebController: NSObject, ObservableObject {
     private var initialLoadPending = true
     private var loadAttempts = 0
     private var watchdog: DispatchWorkItem?
+    // 1.9.4 auto-approve: built-in WebExtension content script
+    // (autoapprove-extension/, copied into GeckoView.framework by
+    // AddGecko.sh) + native messaging toggle. GeckoSession has no
+    // evaluateJavaScript API, so this is the injection path, same
+    // mechanism as Reynard's ReaderView built-in extension.
+    private var autoApprovePort: AddonPort?
+    static let autoApproveExtensionID = "autoapprove@muselauncher"
+    private static var autoApproveEnsureTask: Task<Void, Never>?
+    static func ensureAutoApproveExtension() {
+        guard autoApproveEnsureTask == nil else { return }
+        autoApproveEnsureTask = Task {
+            do {
+                _ = try await AddonRuntime.shared.ensureBuiltIn(
+                    location: "resource://app/extensions/autoapprove/",
+                    id: autoApproveExtensionID)
+                log("autoapprove extension ensured")
+            } catch {
+                log("autoapprove extension ensure failed: \(error)")
+            }
+        }
+    }
 
     private static let logQueue = DispatchQueue(label: "launcher.log", qos: .utility)
     static func log(_ msg: String) {
         // 1.9.3: async log, no fsync on main thread during load.
-        let line = "\(Date()) [1.9.3] \(msg)\n"
+        let line = "\(Date()) [1.9.4] \(msg)\n"
         logQueue.async {
             let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             let file = dir.appendingPathComponent("launcher-crash.log")
@@ -97,6 +118,10 @@ final class WebController: NSObject, ObservableObject {
         let coordinator = PromptCoordinator(presenter: presenter)
         promptCoordinator = coordinator
         session.promptDelegate = coordinator
+        Self.ensureAutoApproveExtension()
+        session.setAddonMessageDelegate(
+            self, extensionID: Self.autoApproveExtensionID,
+            nativeApp: "museAutoApprove")
 
         let gv = geckoView ?? GeckoView(frame: .zero)
         gv.backgroundColor = store?.dark == true
@@ -158,6 +183,22 @@ final class WebController: NSObject, ObservableObject {
     func startInitialLoadIfNeeded() {
         guard initialLoadPending else { return }
         initialLoadPending = false
+        // 1.9.4: if auto-approve is on, wait briefly for the built-in
+        // extension to be ensured so its content script is injected on
+        // first load; when off, load immediately (no speed regression).
+        if (store?.autoApproveLevel ?? 0) > 0, let task = Self.autoApproveEnsureTask {
+            Self.log("view in window, waiting autoapprove extension ensure (max 5s)")
+            Task { @MainActor [weak self] in
+                await withTaskGroup(of: Void.self) { group in
+                    group.addTask { await task.value }
+                    group.addTask { try? await Task.sleep(nanoseconds: 5_000_000_000) }
+                    await group.next()
+                    group.cancelAll()
+                }
+                self?.loadHome()
+            }
+            return
+        }
         Self.log("view in window, starting initial load immediately (1.9.3: no fixed 1.2s delay)")
         // 1.9.3: view already in window; send load now. Watchdog resends
         // only if Gecko drops it (no PageStart), instead of always waiting.
@@ -259,9 +300,19 @@ final class WebController: NSObject, ObservableObject {
         // 页面 color-scheme 跟随系统 trait（overrideUserInterfaceStyle）。
     }
 
+    // 与原版 WKWebView 版相同的等级语义：L1 仅当前观看账号，
+    // L2/L3 全部账号；L0 关闭。状态经 native port 发给 content script。
+    var autoApproveEligible: Bool {
+        guard let store else { return false }
+        let level = store.autoApproveLevel
+        return level >= 2 || (level == 1 && store.currentID == accountID)
+    }
+
     func updateAutoApprove() {
-        // 原版靠注入 JS 轮询点击「允许」按钮；GeckoView 无 JS 注入 API，
-        // 自动批准暂无法保留，设置项保留但不生效（见报告）。
+        Self.ensureAutoApproveExtension()
+        let enabled = autoApproveEligible
+        Self.log("autoapprove update level=\(store?.autoApproveLevel ?? -1) enabled=\(enabled) port=\(autoApprovePort != nil)")
+        autoApprovePort?.postMessage(["action": "setEnabled", "enabled": enabled])
     }
 
     // MARK: Download (external response)
@@ -360,6 +411,7 @@ extension WebController: ProgressDelegate, NavigationDelegate, ContentDelegate,
         }
         if let store {
             applyTheme(dark: store.dark)
+            updateAutoApprove()
             if let a = store.accounts.first(where: { $0.id == accountID }),
                let u = currentURL {
                 store.recordHistory(account: a, title: pageTitle, url: u.absoluteString)
@@ -421,6 +473,27 @@ extension WebController: ProgressDelegate, NavigationDelegate, ContentDelegate,
     func permissionDelegate(decideMediaPermission request: MediaPermissionRequest,
                             session: GeckoSession) async -> Bool {
         true
+    }
+}
+
+// MARK: Auto-approve native messaging (content script <-> native)
+extension WebController: AddonMessageDelegate, AddonPortDelegate {
+    func addonPortDidConnect(_ port: AddonPort) {
+        autoApprovePort = port
+        port.delegate = self
+        WebController.log("autoapprove port connected url=\(port.sender.url ?? "nil")")
+        updateAutoApprove()
+    }
+    func addonPort(_ port: AddonPort, didReceive message: Any) {
+        // Content script asks for current state on (re)connect.
+        if let dict = message as? [String: Any],
+           dict["action"] as? String == "getState" {
+            updateAutoApprove()
+        }
+    }
+    func addonPortDidDisconnect(_ port: AddonPort) {
+        if autoApprovePort === port { autoApprovePort = nil }
+        WebController.log("autoapprove port disconnected")
     }
 }
 

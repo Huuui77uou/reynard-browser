@@ -88,28 +88,7 @@ _ = NotificationCenter.default.addObserver(forName: Notification.Name("GeckoView
     ApplicationMenuBuilder.build(with: builder)
 }
 
-// Muse 登录器：按当前账号选独立 Gecko profile 目录启动（cookie/登录态按账号隔离）。
-// Gecko 运行时单 profile，切换账号靠重启进程后这里重新选目录。
-let launcherLoaded = MuseLauncherStore.load()
-let launcherCurrentID = launcherLoaded.currentID ?? launcherLoaded.accounts.first?.id
-var launcherArgv = CommandLine.unsafeArgv
-var launcherArgc = CommandLine.argc
-if let currentID = launcherCurrentID {
-    let profileDir = MuseLauncherStore.profileDir(for: currentID)
-    try? currentID.uuidString.write(to: MuseLauncherStore.activeMarkerURL, atomically: true, encoding: .utf8)
-    // 1.8.1 修复：不要覆盖 MOZ_APP_DATA/MOZ_LOCAL_APP_DATA。
-    // 它们是 Gecko 的 app-data 根目录（放 profiles.ini/Profiles），不是 profile 目录本身；
-    // 1.8.0 把它们指向空的账号 profile 目录，页面加载后子进程写 session/cache 时闪退。
-    // 只用 -profile 指定账号目录，其余与 1.7.0 纯浏览器版保持一致。
-    var args: [UnsafeMutablePointer<CChar>?] = [CommandLine.unsafeArgv[0], strdup("-profile"), strdup(profileDir.path)]
-    for i in 1..<Int(CommandLine.argc) { args.append(CommandLine.unsafeArgv[i]) }
-    args.append(nil)
-    let buffer = UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>.allocate(capacity: args.count)
-    buffer.initialize(from: args, count: args.count)
-    launcherArgv = buffer
-    launcherArgc = Int32(args.count - 1)
-}
-
-// 崩溃日志：写到 Documents/launcher-crash.log，方便下次闪退定位（文件 App 里可见）。
-MuseLauncherStore.installCrashLog()
-GeckoRuntime.main(argc: launcherArgc, argv: launcherArgv)
+// 1.8.2 二分版：启动与 1.7.0 纯浏览器版完全一致（无 -profile、无信号处理），
+// 只写一步启动日志。账号壳在 SceneDelegate 里以 modal 叠加。
+MuseLauncherStore.logStep("main: GeckoRuntime.main (default profile)")
+GeckoRuntime.main(argc: CommandLine.argc, argv: CommandLine.unsafeArgv)

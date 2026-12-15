@@ -89,6 +89,110 @@ enum MuseLauncherStore {
         }
     }
 
+    /// 1.8.3：生成 Gecko 内部账号页 Documents/launcher.html。
+    /// 账号种子数据从 store.json 读并注入；页面内增删改存 localStorage，
+    /// 点账号是普通链接同页导航 muse.ai，全程不弹原生 modal。
+    /// 注意：页面内改动暂不回写 store.json（无 JS bridge），隔离/代理仍关闭，
+    /// 先验证进网页不闪退，再逐项加回。
+    static func launcherPageURL() -> URL? {
+        let loaded = load()
+        struct Seed: Encodable {
+            var id: String
+            var name: String
+            var proxy: String
+        }
+        let seeds = loaded.accounts.map {
+            Seed(id: $0.id.uuidString, name: $0.name, proxy: $0.proxy)
+        }
+        guard let seedData = try? JSONEncoder().encode(seeds),
+              var seedJSON = String(data: seedData, encoding: .utf8) else {
+            return nil
+        }
+        seedJSON = seedJSON.replacingOccurrences(of: "</", with: "<\\/")
+        let html = launcherHTML.replacingOccurrences(of: "__SEED_ACCOUNTS__", with: seedJSON)
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let url = docs.appendingPathComponent("launcher.html")
+        do {
+            try Data(html.utf8).write(to: url, options: .atomic)
+            logStep("launcher: page written accounts=\(seeds.count)")
+            return url
+        } catch {
+            logStep("launcher: page write failed \(error)")
+            return nil
+        }
+    }
+
+    private static let launcherHTML = """
+    <!DOCTYPE html>
+    <html lang="zh-CN"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Muse 登录器</title>
+    <style>
+    body{font-family:-apple-system,sans-serif;margin:0;padding:24px 16px;background:#f2f2f7;color:#111}
+    @media(prefers-color-scheme:dark){body{background:#000;color:#fff}.card{background:#1c1c1e!important}.sub{color:#98989f!important}}
+    h1{font-size:28px;margin:8px 4px 4px}.hint{color:#8e8e93;font-size:13px;margin:0 4px 16px}
+    .card{background:#fff;border-radius:14px;padding:16px;margin:0 0 12px;display:flex;align-items:center;gap:12px}
+    .avatar{width:44px;height:44px;border-radius:50%;background:#007aff;color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px;flex:none}
+    .main{flex:1;min-width:0}.name{font-size:17px;font-weight:600}.sub{color:#8e8e93;font-size:13px;margin-top:2px;word-break:break-all}
+    a.enter{background:#007aff;color:#fff;text-decoration:none;padding:9px 16px;border-radius:10px;font-size:15px;flex:none}
+    button{border:0;background:none;color:#007aff;font-size:15px;padding:6px}
+    .row{display:flex;gap:8px;margin-top:8px}
+    #add{width:100%;padding:15px;background:#fff;border-radius:14px;font-size:16px}
+    @media(prefers-color-scheme:dark){#add{background:#1c1c1e}}
+    </style></head><body>
+    <h1>Muse 登录器</h1>
+    <p class="hint">1.8.3：账号列表在 Gecko 内，点「进入」打开 muse.ai。账号隔离/代理暂时关闭，先验证不闪退。</p>
+    <div id="list"></div>
+    <button id="add">＋ 新增账号</button>
+    <script>
+    var seed = __SEED_ACCOUNTS__;
+    var KEY = 'muse-launcher-accounts-v1';
+    var accounts;
+    try { accounts = JSON.parse(localStorage.getItem(KEY)) || seed; } catch(e) { accounts = seed; }
+    if (!accounts.length) accounts = seed;
+    function save(){ try{ localStorage.setItem(KEY, JSON.stringify(accounts)); }catch(e){} }
+    function render(){
+      var list = document.getElementById('list'); list.innerHTML = '';
+      accounts.forEach(function(a, i){
+        var card = document.createElement('div'); card.className = 'card';
+        var av = document.createElement('div'); av.className = 'avatar';
+        av.textContent = (a.name || 'M').charAt(0).toUpperCase();
+        var main = document.createElement('div'); main.className = 'main';
+        var nm = document.createElement('div'); nm.className = 'name'; nm.textContent = a.name;
+        var sub = document.createElement('div'); sub.className = 'sub';
+        sub.textContent = a.proxy ? a.proxy : '直连';
+        var row = document.createElement('div'); row.className = 'row';
+        var edit = document.createElement('button'); edit.textContent = '配置';
+        edit.onclick = function(){
+          var name = prompt('账号名称', a.name); if (name === null) return;
+          var proxy = prompt('代理 http://host:port 或 socks5://host:port，留空直连', a.proxy || '');
+          if (proxy === null) return;
+          a.name = name || a.name; a.proxy = proxy; save(); render();
+        };
+        var del = document.createElement('button'); del.textContent = '删除'; del.style.color = '#ff3b30';
+        del.onclick = function(){
+          if (!confirm('删除 ' + a.name + '？')) return;
+          accounts.splice(i, 1); if (!accounts.length) accounts = seed.slice();
+          save(); render();
+        };
+        row.appendChild(edit); row.appendChild(del);
+        main.appendChild(nm); main.appendChild(sub); main.appendChild(row);
+        var enter = document.createElement('a'); enter.className = 'enter';
+        enter.href = 'https://muse.ai'; enter.textContent = '进入';
+        card.appendChild(av); card.appendChild(main); card.appendChild(enter);
+        list.appendChild(card);
+      });
+    }
+    document.getElementById('add').onclick = function(){
+      var name = prompt('账号名称', 'Muse ' + (accounts.length + 1));
+      if (!name) return;
+      accounts.push({id: String(Date.now()), name: name, proxy: ''});
+      save(); render();
+    };
+    render();
+    </script></body></html>
+    """
+
     /// 与原登陆器共用同一份 store.json（同 bundle id，覆盖安装数据保留）。
     static func load() -> (accounts: [LauncherAccount], currentID: UUID?) {
         struct Snapshot: Decodable {

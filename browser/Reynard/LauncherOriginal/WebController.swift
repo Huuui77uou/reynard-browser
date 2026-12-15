@@ -26,6 +26,10 @@ final class WebController: NSObject, ObservableObject {
     @Published var isLoading = true
     @Published var hasLoaded = false
     @Published var loadFailed = false
+    @Published var loadErrorDetail: String = ""
+    @Published var degradedNotice: String = ""
+    private var degraded = false
+    private var accountRef: Account?
     @Published var currentURL: URL? = nil
     @Published var pageTitle: String = ""
     @Published var isExternal = false
@@ -42,7 +46,7 @@ final class WebController: NSObject, ObservableObject {
     static func log(_ msg: String) {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let file = dir.appendingPathComponent("launcher-crash.log")
-        let line = "\(Date()) [1.9.1] \(msg)\n"
+        let line = "\(Date()) [1.9.2] \(msg)\n"
         if let h = try? FileHandle(forWritingTo: file) {
             h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.synchronize(); h.closeFile()
         } else {
@@ -55,10 +59,11 @@ final class WebController: NSObject, ObservableObject {
         self.appliedProxy = account.proxy
         self.store = store
         super.init()
+        accountRef = account
         makeGeckoView(account: account)
     }
 
-    private func makeGeckoView(account: Account) {
+    private func makeGeckoView(account: Account, useContainer: Bool = true, useProxy: Bool = true) {
         let settings = GeckoSessionSettings(
             websiteMode: .mobile,
             pageZoom: .default,
@@ -68,7 +73,7 @@ final class WebController: NSObject, ObservableObject {
             settings: settings,
             isPrivateMode: false,
             isAddonPopup: false,
-            contextId: account.id.uuidString
+            contextId: useContainer ? account.id.uuidString : nil
         )
         session.progressDelegate = self
         session.navigationDelegate = self
@@ -83,15 +88,15 @@ final class WebController: NSObject, ObservableObject {
         promptCoordinator = coordinator
         session.promptDelegate = coordinator
 
-        let gv = GeckoView(frame: .zero)
+        let gv = geckoView ?? GeckoView(frame: .zero)
         gv.backgroundColor = store?.dark == true
             ? UIColor(red: 0.07, green: 0.075, blue: 0.08, alpha: 1) : .white
         session.open()
         gv.session = session
         self.session = session
         self.geckoView = gv
-        applyProxyPrefs()
-        Self.log("session open, contextId=\(account.id.uuidString), initial load deferred until view in window")
+        if useProxy { applyProxyPrefs() } else { GeckoRuntime.setDefaultPrefs(["network.proxy.type": 0]) }
+        Self.log("session open, container=\(useContainer) proxy=\(useProxy) contextId=\(useContainer ? account.id.uuidString : "nil(default, aligned with official browser)")")
     }
 
     // MARK: Proxy (Gecko prefs are profile-global; applied for current account)
@@ -167,13 +172,32 @@ final class WebController: NSObject, ObservableObject {
                 self.isLoading = false
                 self.hasLoaded = true
             } else {
-                Self.log("watchdog 25s: no PageStart after \(self.loadAttempts) attempts, showing retry")
-                self.isLoading = false
-                self.loadFailed = true
+                Self.log("watchdog 25s: no PageStart after \(self.loadAttempts) attempts")
+                self.handleLoadFailure(detail: "watchdog: no PageStart after \(self.loadAttempts) attempts (no onLoadError callback)")
             }
         }
         watchdog = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: item)
+    }
+    // 1.9.2 降级：带 container+proxy 失败时自动降级为默认 session
+    // （无 contextId，与官方 Reynard 浏览器一致）+ 无 proxy 重试一次，
+    // 以区分 container/proxy 问题还是 session 本身问题。
+    func handleLoadFailure(detail: String) {
+        Self.log("load failure: \(detail) degraded=\(degraded)")
+        loadErrorDetail = detail
+        if !degraded, let account = accountRef {
+            degraded = true
+            degradedNotice = "独立环境/代理加载失败，已自动降级为默认环境直连重试（隔离与代理临时关闭）"
+            Self.log("degrading to default session without container/proxy and retrying")
+            session?.close()
+            pageStarted = false; hasLoaded = false; loadFailed = false; isLoading = true
+            makeGeckoView(account: account, useContainer: false, useProxy: false)
+            session?.setActive(true); session?.setFocused(true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.loadHome() }
+        } else {
+            isLoading = false
+            loadFailed = true
+        }
     }
     func loadURL(_ url: URL) {
         loadFailed = false
@@ -189,7 +213,7 @@ final class WebController: NSObject, ObservableObject {
 
     func setActive(_ active: Bool) {
         guard let session, session.isOpen() else { return }
-        if active { applyProxyPrefs() }
+        if active && !degraded { applyProxyPrefs() }
         session.setActive(active)
         session.setFocused(active)
     }
@@ -365,10 +389,9 @@ extension WebController: ProgressDelegate, NavigationDelegate, ContentDelegate,
         return nil
     }
     func onLoadError(session: GeckoSession, error: WebRequestError) -> String? {
-        DispatchQueue.main.async { [weak self] in
-            self?.isLoading = false
-            self?.loadFailed = true
-        }
+        let detail = "onLoadError kind=\(error.kind.rawValue) uri=\(error.uri ?? "nil") cert=\(error.certificate != nil)"
+        WebController.log(detail)
+        DispatchQueue.main.async { [weak self] in self?.handleLoadFailure(detail: detail) }
         return nil
     }
 
@@ -380,8 +403,8 @@ extension WebController: ProgressDelegate, NavigationDelegate, ContentDelegate,
         handleDownload(response)
     }
     func onCrash(session: GeckoSession) {
-        isLoading = false
-        loadFailed = true
+        WebController.log("onCrash")
+        DispatchQueue.main.async { [weak self] in self?.handleLoadFailure(detail: "onCrash: content process crashed") }
     }
 
     // Permission: 与原版 WKUIDelegate 媒体权限 grant 一致

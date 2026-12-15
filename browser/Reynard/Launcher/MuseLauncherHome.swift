@@ -40,6 +40,23 @@ struct LauncherAccount: Codable, Equatable {
     }
 }
 
+private var launcherCrashLogPath: UnsafeMutablePointer<CChar>?
+
+private func launcherSignalHandler(_ s: Int32) {
+    if let path = launcherCrashLogPath {
+        let fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+        if fd >= 0 {
+            var buf = "[signal] "
+            buf += String(s)
+            buf += "\n"
+            _ = buf.withCString { write(fd, $0, strlen($0)) }
+            close(fd)
+        }
+    }
+    signal(s, SIG_DFL)
+    raise(s)
+}
+
 enum MuseLauncherStore {
     static var supportDir: URL {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -50,43 +67,44 @@ enum MuseLauncherStore {
     static var storeURL: URL { supportDir.appendingPathComponent("store.json") }
     static var activeMarkerURL: URL { supportDir.appendingPathComponent("active-profile.txt") }
 
-    static func profileDir(for id: UUID) -> URL {
-        let d = supportDir.appendingPathComponent("profiles", isDirectory: true)
-            .appendingPathComponent(id.uuidString, isDirectory: true)
+    /// 账号 Gecko profile 放在 Documents 下：内容子进程是沙盒扩展，
+    /// main.swift 只给它发了 Documents 的 sandbox extension（ConsumeDocumentsSandboxExtension），
+    /// 放 Application Support 子进程够不着，页面加载后写 cookie/cache/storage 会闪退（1.8.0 问题）。
+    static var profilesRoot: URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let d = docs.appendingPathComponent("MuseLauncher", isDirectory: true)
+            .appendingPathComponent("profiles", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }
 
-    /// 与原登陆器共用同一份 store.json（同 bundle id，覆盖安装数据保留）。
-    static func load() -> (accounts: [LauncherAccount], currentID: UUID?) {
-        struct Snapshot: Decodable {
-            var accounts: [LauncherAccount]?
-            var currentID: UUID?
+    static func profileDir(for id: UUID) -> URL {
+        let d = profilesRoot.appendingPathComponent(id.uuidString, isDirectory: true)
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: d.path) {
+            // 迁移 1.8.0 在 Application Support 下的旧 profile（有登录态就带过来）
+            let old = supportDir.appendingPathComponent("profiles", isDirectory: true)
+                .appendingPathComponent(id.uuidString, isDirectory: true)
+            if fm.fileExists(atPath: old.path) {
+                try? fm.copyItem(at: old, to: d)
+            }
         }
-        if let data = try? Data(contentsOf: storeURL),
-           let snap = try? JSONDecoder().decode(Snapshot.self, from: data),
-           let accounts = snap.accounts, !accounts.isEmpty {
-            return (accounts, snap.currentID)
-        }
-        let a = LauncherAccount(name: "Muse 1")
-        save(accounts: [a], currentID: a.id)
-        return ([a], a.id)
+        try? fm.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
     }
 
-    static func save(accounts: [LauncherAccount], currentID: UUID?) {
-        // 合并写回，保留原 store.json 里的其它字段（dark/language/history 等）
-        var dict: [String: Any] = [:]
-        if let data = try? Data(contentsOf: storeURL),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            dict = obj
+    static func installCrashLog() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let logURL = docs.appendingPathComponent("launcher-crash.log")
+        launcherCrashLogPath = strdup(logURL.path)
+        NSSetUncaughtExceptionHandler { ex in
+            let text = "[exception] \(ex.name.rawValue) \(ex.reason ?? "")\n\(ex.callStackSymbols.joined(separator: "\n"))\n"
+            if let path = launcherCrashLogPath {
+                try? text.write(toFile: String(cString: path), atomically: true, encoding: .utf8)
+            }
         }
-        if let data = try? JSONEncoder().encode(accounts),
-           let arr = try? JSONSerialization.jsonObject(with: data) {
-            dict["accounts"] = arr
-        }
-        dict["currentID"] = currentID?.uuidString
-        if let data = try? JSONSerialization.data(withJSONObject: dict) {
-            try? data.write(to: storeURL, options: .atomic)
+        for sig in [SIGSEGV, SIGABRT, SIGBUS, SIGILL] {
+            signal(sig, launcherSignalHandler)
         }
     }
 

@@ -31,6 +31,24 @@ final class WebController: NSObject, ObservableObject {
     @Published var isExternal = false
     private var canGoBack = false
     private var started = false
+    // 1.9.1：session 未就绪时发出的 LoadUri 会被 Gecko 丢弃（1.8.3 已实测
+    // 需延迟+重试），且丢弃后无任何回调，遮罩永不消失。改为上窗口后
+    // 再发初始 load，并用看门狗在无 PageStart 时重发、超时出重试按钮。
+    private var pageStarted = false
+    private var initialLoadPending = true
+    private var loadAttempts = 0
+    private var watchdog: DispatchWorkItem?
+
+    static func log(_ msg: String) {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let file = dir.appendingPathComponent("launcher-crash.log")
+        let line = "\(Date()) [1.9.1] \(msg)\n"
+        if let h = try? FileHandle(forWritingTo: file) {
+            h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.synchronize(); h.closeFile()
+        } else {
+            try? line.data(using: .utf8)!.write(to: file)
+        }
+    }
 
     init(account: Account, store: AppStore) {
         self.accountID = account.id
@@ -73,7 +91,7 @@ final class WebController: NSObject, ObservableObject {
         self.session = session
         self.geckoView = gv
         applyProxyPrefs()
-        loadHome()
+        Self.log("session open, contextId=\(account.id.uuidString), initial load deferred until view in window")
     }
 
     // MARK: Proxy (Gecko prefs are profile-global; applied for current account)
@@ -106,13 +124,65 @@ final class WebController: NSObject, ObservableObject {
 
     func loadHome() {
         loadFailed = false
-        session?.load("https://muse.ai")
+        pageStarted = false
+        loadAttempts = 0
+        sendLoad("https://muse.ai")
+        scheduleWatchdog()
+    }
+
+    private func sendLoad(_ url: String) {
+        loadAttempts += 1
+        Self.log("load attempt \(loadAttempts): \(url) inWindow=\(geckoView?.window != nil)")
+        session?.load(url)
+    }
+
+    // GeckoView 上窗口后调用（WebViewHost.makeUIView/updateUIView）。
+    func startInitialLoadIfNeeded() {
+        guard initialLoadPending else { return }
+        initialLoadPending = false
+        Self.log("view in window, starting initial load")
+        // 给 Gecko JS 模块留就绪时间，1.8.3 实测 1.2s 可靠。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self, !self.pageStarted, !self.hasLoaded else { return }
+            self.loadHome()
+        }
+    }
+
+    private func scheduleWatchdog() {
+        watchdog?.cancel()
+        // 2/5/10s 无 PageStart 重发 load；25s 仍无进展出重试按钮，
+        // 不再无限停在「正在加载独立环境」遮罩。
+        for delay in [2.0, 5.0, 10.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, !self.pageStarted, !self.hasLoaded, !self.loadFailed else { return }
+                Self.log("watchdog \(delay)s: no PageStart, resending load")
+                self.sendLoad("https://muse.ai")
+            }
+        }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, !self.hasLoaded else { return }
+            if self.pageStarted {
+                // 页面已开始加载但 PageStop 未回：撤遮罩显示页面本身。
+                Self.log("watchdog 25s: page started but no PageStop, revealing page")
+                self.isLoading = false
+                self.hasLoaded = true
+            } else {
+                Self.log("watchdog 25s: no PageStart after \(self.loadAttempts) attempts, showing retry")
+                self.isLoading = false
+                self.loadFailed = true
+            }
+        }
+        watchdog = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: item)
     }
     func loadURL(_ url: URL) {
         loadFailed = false
         session?.load(url.absoluteString)
     }
-    func retry() { loadFailed = false; session?.reload() }
+    func retry() {
+        loadFailed = false
+        if pageStarted { session?.reload() } else { loadHome() }
+    }
     func goBackToMuse() {
         if canGoBack { session?.goBack() } else { loadHome() }
     }
@@ -247,9 +317,12 @@ extension WebController: ProgressDelegate, NavigationDelegate, ContentDelegate,
                          PermissionEmbedderDelegate {
     // Progress
     func onPageStart(session: GeckoSession, url: String) {
+        pageStarted = true
         isLoading = true
+        WebController.log("PageStart: \(url)")
     }
     func onPageStop(session: GeckoSession, success: Bool) {
+        WebController.log("PageStop success=\(success)")
         isLoading = false
         if success {
             hasLoaded = true
@@ -327,9 +400,12 @@ struct WebViewHost: UIViewRepresentable {
     func makeCoordinator() -> WebController { controller }
     func makeUIView(context: Context) -> GeckoView {
         controller.setActive(true)
+        DispatchQueue.main.async { controller.startInitialLoadIfNeeded() }
         return controller.geckoView
     }
-    func updateUIView(_ uiView: GeckoView, context: Context) { }
+    func updateUIView(_ uiView: GeckoView, context: Context) {
+        if uiView.window != nil { controller.startInitialLoadIfNeeded() }
+    }
     static func dismantleUIView(_ uiView: GeckoView, coordinator: WebController) {
         // 账号切换时停活旧 session，避免多账号同时活跃抢代理/资源。
         coordinator.setActive(false)

@@ -116,6 +116,8 @@ final class AppStore: ObservableObject {
         currentID = a.id
         save()
         controller(for: a).refreshLoginState()
+        // 1.9.4: L1 auto-approve follows the viewed account.
+        controllers.values.forEach { $0.updateAutoApprove() }
     }
 
     func move(_ a: Account, _ op: String) {

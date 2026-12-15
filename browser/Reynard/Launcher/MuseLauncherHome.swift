@@ -108,6 +108,39 @@ enum MuseLauncherStore {
         }
     }
 
+    /// 与原登陆器共用同一份 store.json（同 bundle id，覆盖安装数据保留）。
+    static func load() -> (accounts: [LauncherAccount], currentID: UUID?) {
+        struct Snapshot: Decodable {
+            var accounts: [LauncherAccount]?
+            var currentID: UUID?
+        }
+        if let data = try? Data(contentsOf: storeURL),
+           let snap = try? JSONDecoder().decode(Snapshot.self, from: data),
+           let accounts = snap.accounts, !accounts.isEmpty {
+            return (accounts, snap.currentID)
+        }
+        let a = LauncherAccount(name: "Muse 1")
+        save(accounts: [a], currentID: a.id)
+        return ([a], a.id)
+    }
+
+    static func save(accounts: [LauncherAccount], currentID: UUID?) {
+        // 合并写回，保留原 store.json 里的其它字段（dark/language/history 等）
+        var dict: [String: Any] = [:]
+        if let data = try? Data(contentsOf: storeURL),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            dict = obj
+        }
+        if let data = try? JSONEncoder().encode(accounts),
+           let arr = try? JSONSerialization.jsonObject(with: data) {
+            dict["accounts"] = arr
+        }
+        dict["currentID"] = currentID?.uuidString
+        if let data = try? JSONSerialization.data(withJSONObject: dict) {
+            try? data.write(to: storeURL, options: .atomic)
+        }
+    }
+
     /// 本次进程 Gecko 实际打开的 profile 对应账号（main.swift 启动时写入）。
     static var activeAccountID: UUID? {
         guard let s = try? String(contentsOf: activeMarkerURL, encoding: .utf8) else { return nil }

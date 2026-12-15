@@ -307,6 +307,16 @@ struct AccountWebView: View {
                                    "Check your network, or verify this account's proxy in its config"))
                         .font(.system(size: 13)).foregroundColor(store.palette.textMuted)
                         .multilineTextAlignment(.center).padding(.horizontal, 32)
+                    if !controller.loadErrorDetail.isEmpty {
+                        Text(controller.loadErrorDetail)
+                            .font(.system(size: 11, design: .monospaced)).foregroundColor(store.palette.textDim)
+                            .multilineTextAlignment(.center).padding(.horizontal, 24)
+                    }
+                    if !controller.degradedNotice.isEmpty {
+                        Text(controller.degradedNotice)
+                            .font(.system(size: 12)).foregroundColor(store.palette.textMuted)
+                            .multilineTextAlignment(.center).padding(.horizontal, 24)
+                    }
                     Button(store.l.t("重试", "Retry")) { controller.retry() }
                         .padding(.horizontal, 28).padding(.vertical, 10)
                         .background(store.palette.blue).foregroundColor(.white)
